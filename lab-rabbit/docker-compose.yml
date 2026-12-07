@@ -1,0 +1,39 @@
+# Laboratório: processamento assíncrono com RabbitMQ
+# Subir tudo:        docker compose up -d --build
+# Painel RabbitMQ:   http://localhost:15672  (usuário: aluno / senha: aluno)
+# Loja (API):        http://localhost:8080
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: aluno
+      RABBITMQ_DEFAULT_PASS: aluno
+    ports:
+      - "5672:5672"     # protocolo AMQP (usado pelas aplicações)
+      - "15672:15672"   # painel de gerenciamento (navegador)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    command: ["java", "-Dstdout.encoding=UTF-8", "-cp", "app.jar", "br.unipam.lab.LojaApi"]
+    environment:
+      RABBIT_HOST: rabbitmq
+    ports:
+      - "8080:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ["java", "-Dstdout.encoding=UTF-8", "-cp", "app.jar", "br.unipam.lab.Worker"]
+    environment:
+      RABBIT_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy

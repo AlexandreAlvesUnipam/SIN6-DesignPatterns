@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loja do Laboratório · RabbitMQ</title>
+<style>
+  :root { --navy: #264861; --azul: #3D8BD3; --verde: #2A9D8F; --vermelho: #C8504A; --ouro: #F2C14E; --fundo: #EDF2F7; --texto: #1B2433; --suave: #6B7A90; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fundo); color: var(--texto); }
+  header { background: var(--navy); color: #fff; padding: 20px 32px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 4px 0 0; color: #B9C8D6; font-size: 14px; }
+  header a { color: var(--navy); background: var(--ouro); padding: 10px 16px; border-radius: 8px; font-weight: 700; text-decoration: none; }
+  main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+  .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 700px) { .grade { grid-template-columns: 1fr; } }
+  .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin: 0 0 4px; font-size: 19px; }
+  .card .desc { margin: 0 0 16px; color: var(--suave); font-size: 14px; min-height: 40px; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 8px; padding: 12px 18px; cursor: pointer; color: #fff; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .sinc button { background: var(--vermelho); }
+  .assinc button { background: var(--verde); }
+  .tempo { font-size: 40px; font-weight: 800; margin: 16px 0 4px; font-variant-numeric: tabular-nums; }
+  .sinc .tempo { color: var(--vermelho); }
+  .assinc .tempo { color: var(--verde); }
+  .msg { font-size: 14px; color: var(--suave); min-height: 20px; }
+  .comparacao { margin-top: 16px; }
+  .linha { display: grid; grid-template-columns: 110px 1fr 90px; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
+  .trilho { background: var(--fundo); border-radius: 6px; height: 18px; overflow: hidden; }
+  .barra { height: 100%; width: 0; border-radius: 6px; transition: width .4s; }
+  .extras { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .extras button.lote { background: var(--azul); }
+  .extras button.defeito { background: #8A6D1F; }
+  .extras input { width: 70px; padding: 10px; border: 1px solid #C9D1DC; border-radius: 8px; font: inherit; }
+  ol { margin: 0; padding-left: 20px; font-size: 14px; max-height: 220px; overflow: auto; }
+  li { margin: 4px 0; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 10px; color: #fff; margin-right: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Loja do Laboratório</h1>
+    <p>Finalizar pedido: síncrono × assíncrono com RabbitMQ</p>
+  </div>
+  <a href="http://localhost:15672" target="_blank" rel="noopener">Abrir painel do RabbitMQ ↗</a>
+</header>
+
+<main>
+  <div class="grade">
+    <section class="card sinc">
+      <h2>Comprar (síncrono)</h2>
+      <p class="desc">A API salva, cobra, emite a nota e envia o e-mail antes de responder.</p>
+      <button id="btnSinc">Finalizar pedido</button>
+      <div class="tempo" id="tSinc">–</div>
+      <div class="msg" id="mSinc"></div>
+    </section>
+    <section class="card assinc">
+      <h2>Comprar (assíncrono)</h2>
+      <p class="desc">A API salva o pedido, publica uma mensagem na fila e responde. O worker faz o resto.</p>
+      <button id="btnAssinc">Finalizar pedido</button>
+      <div class="tempo" id="tAssinc">–</div>
+      <div class="msg" id="mAssinc"></div>
+    </section>
+  </div>
+
+  <section class="card comparacao">
+    <h2>Quanto o usuário esperou (última compra)</h2>
+    <div class="linha"><span>Síncrono</span><div class="trilho"><div class="barra" id="bSinc" style="background: var(--vermelho)"></div></div><b id="vSinc">–</b></div>
+    <div class="linha"><span>Assíncrono</span><div class="trilho"><div class="barra" id="bAssinc" style="background: var(--verde)"></div></div><b id="vAssinc">–</b></div>
+  </section>
+
+  <section class="card comparacao">
+    <h2>Experimentos</h2>
+    <p class="desc">Use com o painel do RabbitMQ aberto em outra aba (Queues and Streams → pedidos).</p>
+    <div class="extras">
+      <input type="number" id="qtd" value="20" min="1" max="500" aria-label="Quantidade de pedidos">
+      <button class="lote" id="btnLote">Enviar pedidos de uma vez (pico)</button>
+      <button class="defeito" id="btnDefeito">Enviar pedido com defeito</button>
+    </div>
+  </section>
+
+  <section class="card comparacao">
+    <h2>Histórico</h2>
+    <ol id="hist" reversed></ol>
+  </section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const ultimos = { sincrono: null, assincrono: null };
+  const cores = { sincrono: "#C8504A", assincrono: "#2A9D8F", lote: "#3D8BD3", defeito: "#8A6D1F" };
+
+  function fmt(ms) { return ms >= 1000 ? (ms / 1000).toFixed(2).replace(".", ",") + " s" : ms + " ms"; }
+
+  async function chamar(caminho, botao, tempoEl, msgEl) {
+    botao.disabled = true;
+    const inicio = performance.now();
+    let timer = null;
+    if (tempoEl) timer = setInterval(() => { tempoEl.textContent = fmt(Math.round(performance.now() - inicio)); }, 50);
+    try {
+      const r = await fetch(caminho, { method: "POST" });
+      const dados = await r.json();
+      const total = Math.round(performance.now() - inicio);
+      if (tempoEl) tempoEl.textContent = fmt(total);
+      if (msgEl) msgEl.textContent = dados.mensagem || dados.erro || "";
+      registrar(dados, total);
+      return { dados, total };
+    } catch (e) {
+      if (msgEl) msgEl.textContent = "Erro ao chamar a API. Ela está no ar?";
+    } finally {
+      clearInterval(timer);
+      botao.disabled = false;
+    }
+  }
+
+  function registrar(dados, total) {
+    const li = document.createElement("li");
+    const modo = dados.modo || "erro";
+    li.innerHTML = `<span class="tag" style="background:${cores[modo] || "#6B7A90"}">${modo}</span>`
+      + (modo === "lote" ? "" : `pedido ${dados.pedido} · `) + `${fmt(total)} · ${dados.mensagem || dados.erro}`;
+    $("hist").prepend(li);
+    if (modo === "sincrono" || modo === "assincrono") { ultimos[modo] = total; atualizarBarras(); }
+  }
+
+  function atualizarBarras() {
+    const max = Math.max(ultimos.sincrono || 0, ultimos.assincrono || 0, 1);
+    for (const [modo, b, v] of [["sincrono", "bSinc", "vSinc"], ["assincrono", "bAssinc", "vAssinc"]]) {
+      const ms = ultimos[modo];
+      $(b).style.width = ms == null ? "0" : Math.max(1, (ms / max) * 100) + "%";
+      $(v).textContent = ms == null ? "–" : fmt(ms);
+    }
+  }
+
+  $("btnSinc").onclick = () => chamar("/pedidos/sincrono", $("btnSinc"), $("tSinc"), $("mSinc"));
+  $("btnAssinc").onclick = () => chamar("/pedidos/assincrono", $("btnAssinc"), $("tAssinc"), $("mAssinc"));
+  $("btnLote").onclick = () => chamar("/pedidos/lote?quantidade=" + encodeURIComponent($("qtd").value), $("btnLote"));
+  $("btnDefeito").onclick = () => chamar("/pedidos/defeito", $("btnDefeito"));
+</script>
+</body>
+</html>
